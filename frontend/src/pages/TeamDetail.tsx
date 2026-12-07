@@ -266,7 +266,7 @@ const TeamDetail: React.FC = () => {
                 : 'No games found for this selection.'}
             </p>
           ) : (
-            <table className="w-full text-sm border-collapse min-w-[600px] sticky-head [table-layout:fixed]">
+            <table className="w-full text-sm border-collapse min-w-[760px] sticky-head [table-layout:fixed]">
               {/* Fixed column shares so Matchup always gets the lion's share of
                   the width — without this, the browser's auto layout starves
                   it whenever Venue/Result/Passport content is wide, wrapping
@@ -276,9 +276,9 @@ const TeamDetail: React.FC = () => {
                   not guessed — table-layout:fixed won't grow a column to fit
                   content the way auto layout does. */}
               <colgroup>
-                <col className="w-[12%]" />
+                <col className="w-[14%]" />
                 <col className="w-[4%]" />
-                <col className="w-[42%]" />
+                <col className="w-[40%]" />
                 <col className="w-[14%]" />
                 <col className="w-[15%]" />
                 <col className="w-[13%]" />
@@ -331,7 +331,7 @@ const TeamDetail: React.FC = () => {
                         attended ? 'attended-row' : ''
                       }`}
                     >
-                      <td className="py-2 px-2 whitespace-nowrap font-mono text-xs text-ink-2 truncate">
+                      <td className="py-2 px-2 whitespace-nowrap font-mono text-xs text-ink-2">
                         {formatDateShort(game.start_date, game.has_time)}
                       </td>
                       <td
