@@ -34,7 +34,7 @@ if settings.sentry_dsn:
         dsn=settings.sentry_dsn,
         environment=settings.sentry_environment,
         traces_sample_rate=settings.sentry_traces_sample_rate,
-        send_default_pii=True,
+        data_collection={"user_info": True},
     )
     logger.info("Sentry initialized (environment=%s)", settings.sentry_environment)
 else:
