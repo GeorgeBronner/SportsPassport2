@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -11,15 +11,31 @@ from sports_passport.core.security import (
     verify_password,
 )
 from sports_passport.db.database import get_db
+from sports_passport.models.password_reset_token import PasswordResetToken
 from sports_passport.models.user import User
 from sports_passport.schemas.user import ChangePasswordRequest, Token, UserCreate, UserResponse
+from sports_passport.services.email import send_password_changed_email
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 
+# Checked when no account matches, so that login takes as long as it does for a
+# real one and response time doesn't reveal which emails are registered.
+_NO_USER_HASH = get_password_hash("no such user")
+
+
+def _issue_token(email: str, version: int) -> dict[str, str]:
+    access_token = create_access_token(data={"sub": email, "ver": version})
+    return {"access_token": access_token, "token_type": "bearer"}
+
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def register(user_data: UserCreate, db: Session = Depends(get_db)):
-    """Register a new user"""
+@limiter.limit("5/minute")
+def register(request: Request, user_data: UserCreate, db: Session = Depends(get_db)):
+    """Register a new user.
+
+    Rate-limited per client IP: "Email already registered" would otherwise let
+    anyone test a list of addresses for accounts.
+    """
     validate_password(user_data.password)
 
     # Check if user already exists
@@ -61,7 +77,10 @@ def login(
     # Find user by email
     user = db.query(User).filter(User.email == form_data.username).first()
 
-    if not user or not verify_password(form_data.password, user.password_hash):
+    password_ok = verify_password(
+        form_data.password, user.password_hash if user else _NO_USER_HASH
+    )
+    if not user or not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -69,9 +88,7 @@ def login(
         )
 
     # Create access token
-    access_token = create_access_token(data={"sub": user.email})
-
-    return {"access_token": access_token, "token_type": "bearer"}
+    return _issue_token(user.email, user.token_version)
 
 
 @router.get("/me", response_model=UserResponse)
@@ -80,13 +97,17 @@ def get_current_user_info(current_user: User = Depends(get_current_user)):
     return current_user
 
 
-@router.put("/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.put("/password", response_model=Token)
 def change_password(
     body: ChangePasswordRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Change the current user's password"""
+    """Change the current user's password.
+
+    Signs out every other session. The caller gets a fresh token to stay in.
+    """
     if not verify_password(body.current_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -94,5 +115,33 @@ def change_password(
         )
     validate_password(body.new_password)
 
-    current_user.password_hash = get_password_hash(body.new_password)
+    version = current_user.token_version
+    password_hash = get_password_hash(body.new_password)
+
+    # Write only if nothing has revoked this session since it was authenticated:
+    # a reset that lands while we're hashing must not be overwritten.
+    updated = (
+        db.query(User)
+        .filter(User.id == current_user.id, User.token_version == version)
+        .update(
+            {User.password_hash: password_hash, User.token_version: version + 1},
+            synchronize_session=False,
+        )
+    )
+    if updated == 0:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+        )
+    # A reset link requested before this change must not be able to undo it.
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == current_user.id,
+        PasswordResetToken.used == False,  # noqa: E712
+    ).delete()
+    # Read before committing: reading afterwards reloads the row, and the session
+    # would then hold a connection for as long as the email takes to send.
+    email = current_user.email
     db.commit()
+    background_tasks.add_task(send_password_changed_email, email)
+    return _issue_token(email, version + 1)

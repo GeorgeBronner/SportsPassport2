@@ -1,6 +1,7 @@
 """
 Tests for authentication endpoints.
 """
+from unittest.mock import patch
 
 
 class TestUserRegistration:
@@ -196,3 +197,38 @@ class TestLoginRateLimit:
 
         assert statuses[0] == 401
         assert 429 in statuses, "brute-force attempts should be throttled"
+
+    def test_register_is_rate_limited(self, client):
+        from sports_passport.core.limiter import limiter
+
+        limiter.enabled = True
+        limiter.reset()
+        try:
+            statuses = [
+                client.post(
+                    "/api/auth/register",
+                    json={
+                        "email": f"user{i}@example.com",
+                        "full_name": "New User",
+                        "password": "password123",
+                    },
+                ).status_code
+                for i in range(7)
+            ]
+        finally:
+            limiter.reset()
+            limiter.enabled = False
+
+        assert statuses[0] == 201
+        assert statuses[-1] == 429
+
+
+def test_login_checks_a_password_even_for_unknown_emails(client):
+    """Skipping bcrypt for unknown emails would reveal them by response time."""
+    with patch("sports_passport.routers.auth.verify_password", return_value=True) as verify:
+        response = client.post(
+            "/api/auth/login", data={"username": "nobody@example.com", "password": "x"}
+        )
+
+    assert response.status_code == 401
+    verify.assert_called_once()

@@ -34,7 +34,7 @@ const Profile: React.FC = () => {
     setSubmitting(true);
     try {
       await authApi.changePassword(currentPassword, newPassword);
-      setSuccess('Password updated successfully.');
+      setSuccess('Password updated. Any other signed-in devices have been signed out.');
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

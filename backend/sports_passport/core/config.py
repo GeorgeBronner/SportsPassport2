@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     # CORS_ORIGINS to a comma-separated list to allow other origins.
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
-    # Rate limiting (login, forgot/reset-password). Disabled in tests so the
+    # Rate limiting (register, login, forgot/reset-password). Disabled in tests so the
     # suite's repeated logins don't trip the limiter.
     rate_limit_enabled: bool = True
 

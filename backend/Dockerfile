@@ -23,8 +23,9 @@ WORKDIR /app
 # Install system dependencies (curl for healthcheck)
 RUN apt-get update && apt-get install -y --no-install-recommends curl && rm -rf /var/lib/apt/lists/*
 
-# Install uv
-RUN pip install uv
+# Install uv. Pinned because the cooldown in pyproject.toml can't cover the tool
+# that enforces it.
+RUN pip install uv==0.13.7
 
 # Copy backend project files
 COPY backend/pyproject.toml ./

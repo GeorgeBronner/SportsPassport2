@@ -12,6 +12,8 @@ os.environ["RATE_LIMIT_ENABLED"] = "false"
 # suite's deliberately-raised exceptions to the production project, tagged with
 # whatever SHA happens to be checked out.
 os.environ["SENTRY_DSN"] = ""
+# Likewise a real Mailtrap key would send mail from the password tests.
+os.environ["MAILTRAP_API_KEY"] = ""
 
 from datetime import datetime
 
@@ -71,6 +73,10 @@ def client(db_session, monkeypatch):
     # that at the test engine too, or a background job would touch the real
     # dev database file instead of this test's in-memory one.
     monkeypatch.setattr("sports_passport.services.scheduler.SessionLocal", TestingSessionLocal)
+    # And the forgot-password task.
+    monkeypatch.setattr(
+        "sports_passport.routers.password_reset.SessionLocal", TestingSessionLocal
+    )
     # Same for the lifespan's league seeding, which TestClient triggers on
     # entry. Without this it would seed the real dev database — and fail
     # outright wherever one doesn't exist yet (fresh clone, CI).
