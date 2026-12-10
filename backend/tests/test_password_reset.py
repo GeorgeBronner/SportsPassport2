@@ -4,11 +4,15 @@ Tests for change-password and forgot/reset-password endpoints.
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+import requests
+from sqlalchemy import text
+
 from sports_passport.core.config import settings
 from sports_passport.core.security import create_access_token
 from sports_passport.models.password_reset_token import PasswordResetToken
 from sports_passport.routers.password_reset import _hash_token
 from sports_passport.services.email import send_password_changed_email, send_reset_email
+from tests.conftest import TestingSessionLocal
 
 
 class TestChangePassword:
@@ -45,6 +49,54 @@ class TestChangePassword:
 
         assert client.get("/api/auth/me", headers=auth_headers).status_code == 401
         assert client.get("/api/auth/me", headers=new_headers).status_code == 200
+
+    def test_login_after_change_issues_a_working_token(self, client, test_user, auth_headers):
+        client.put(
+            "/api/auth/password",
+            json={"current_password": "testpassword123", "new_password": "newpassword456"},
+            headers=auth_headers,
+        )
+        login = client.post(
+            "/api/auth/login",
+            data={"username": test_user.email, "password": "newpassword456"},
+        )
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        assert client.get("/api/auth/me", headers=headers).status_code == 200
+
+    def test_change_password_kills_outstanding_reset_link(
+        self, client, test_user, auth_headers, db_session
+    ):
+        client.post("/api/auth/forgot-password", json={"email": test_user.email})
+        assert db_session.query(PasswordResetToken).count() == 1
+
+        client.put(
+            "/api/auth/password",
+            json={"current_password": "testpassword123", "new_password": "newpassword456"},
+            headers=auth_headers,
+        )
+        assert db_session.query(PasswordResetToken).count() == 0
+
+    def test_change_password_loses_to_a_concurrent_reset(
+        self, client, test_user, auth_headers, db_session
+    ):
+        """The session is revoked after authentication but before the write."""
+        original_hash = test_user.password_hash
+
+        def revoke_while_hashing(_password):
+            db_session.execute(text("UPDATE users SET token_version = token_version + 1"))
+            db_session.commit()
+            return "attacker-hash"
+
+        with patch("sports_passport.routers.auth.get_password_hash", revoke_while_hashing):
+            response = client.put(
+                "/api/auth/password",
+                json={"current_password": "testpassword123", "new_password": "newpassword456"},
+                headers=auth_headers,
+            )
+
+        assert response.status_code == 401
+        db_session.refresh(test_user)
+        assert test_user.password_hash == original_hash
 
     def test_change_password_sends_notice(self, client, test_user, auth_headers):
         with patch("sports_passport.routers.auth.send_password_changed_email") as send:
@@ -115,6 +167,49 @@ class TestForgotPassword:
             .all()
         )
         assert len(tokens) == 1
+
+
+class TestForgotPasswordDelivery:
+    def test_handler_only_schedules_the_work(self, client, test_user):
+        """Account lookup and send stay out of the request, so timing says nothing."""
+        with patch("sports_passport.routers.password_reset._issue_reset_token") as task:
+            for email in (test_user.email, "nobody@example.com"):
+                assert client.post(
+                    "/api/auth/forgot-password", json={"email": email}
+                ).status_code == 200
+        assert [c.args for c in task.call_args_list] == [
+            (test_user.email,),
+            ("nobody@example.com",),
+        ]
+
+    def test_token_is_committed_before_the_send(self, client, test_user, db_session):
+        """No write transaction may be open while waiting on the mail server."""
+        open_during_send = []
+        task_session = TestingSessionLocal()
+
+        with (
+            patch(
+                "sports_passport.routers.password_reset.SessionLocal",
+                return_value=task_session,
+            ),
+            patch(
+                "sports_passport.routers.password_reset.send_reset_email",
+                side_effect=lambda **_: open_during_send.append(task_session.in_transaction()),
+            ),
+        ):
+            client.post("/api/auth/forgot-password", json={"email": test_user.email})
+
+        assert open_during_send == [False]
+
+    def test_network_failure_discards_the_token(self, client, test_user, db_session):
+        with patch(
+            "sports_passport.routers.password_reset.send_reset_email",
+            side_effect=requests.ConnectionError("down"),
+        ):
+            response = client.post("/api/auth/forgot-password", json={"email": test_user.email})
+
+        assert response.status_code == 200
+        assert db_session.query(PasswordResetToken).count() == 0
 
 
 class TestResetEmails:

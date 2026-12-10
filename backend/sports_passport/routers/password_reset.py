@@ -3,7 +3,6 @@ import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 
-import mailtrap as mt
 import sentry_sdk
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
@@ -15,7 +14,11 @@ from sports_passport.db.database import SessionLocal, get_db
 from sports_passport.models.password_reset_token import PasswordResetToken
 from sports_passport.models.user import User
 from sports_passport.schemas.user import ForgotPasswordRequest, ResetPasswordRequest
-from sports_passport.services.email import send_password_changed_email, send_reset_email
+from sports_passport.services.email import (
+    SEND_ERRORS,
+    send_password_changed_email,
+    send_reset_email,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,20 +48,29 @@ def _issue_reset_token(email: str) -> None:
             minutes=settings.password_reset_token_expiry_minutes
         )
 
-        db.add(PasswordResetToken(user_id=user.id, token_hash=token_hash, expires_at=expires_at))
+        # Read before committing, which would expire them and reopen a transaction.
+        user_id, to_email, to_name = user.id, user.email, user.full_name
+
+        token = PasswordResetToken(user_id=user.id, token_hash=token_hash, expires_at=expires_at)
+        db.add(token)
+        # Commit before sending: an open transaction holds SQLite's write lock,
+        # so a slow send would stall every other write in the app — and that
+        # stall would reveal that the account exists.
+        db.commit()
 
         reset_url = f"{settings.app_base_url}/reset-password?token={raw_token}"
         try:
-            send_reset_email(to_email=user.email, to_name=user.full_name, reset_url=reset_url)
-            db.commit()
-            logger.info("Password reset requested for user_id=%s", user.id)
-        except (mt.AuthorizationError, mt.APIError) as e:
+            send_reset_email(to_email=to_email, to_name=to_name, reset_url=reset_url)
+            logger.info("Password reset requested for user_id=%s", user_id)
+        except SEND_ERRORS as e:
             # The response has already gone out, so the user only learns the
             # mail never arrived. Report to Sentry so the failure reaches an
             # admin instead of dying in the container logs.
-            logger.error("Password reset email failed for user_id=%s: %s", user.id, e)
+            logger.error("Password reset email failed for user_id=%s: %s", user_id, e)
             sentry_sdk.capture_exception(e)
-            db.rollback()
+            # Nobody received this link, so don't leave it redeemable.
+            db.delete(token)
+            db.commit()
 
 
 @router.post("/forgot-password", status_code=status.HTTP_200_OK)
@@ -144,6 +156,10 @@ def reset_password(
 
     user.password_hash = get_password_hash(body.new_password)
     user.token_version = User.token_version + 1  # sign out every session
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == user.id,
+        PasswordResetToken.used == False,  # noqa: E712
+    ).delete(synchronize_session=False)
     db.commit()
     background_tasks.add_task(send_password_changed_email, user.email, user.full_name)
 

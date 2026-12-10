@@ -21,6 +21,7 @@ dependencies = [
     "apscheduler>=3.10",
     "prometheus-fastapi-instrumentator>=8.0.2",
     "mailtrap>=2.0",
+    "requests>=2.31",
     "slowapi>=0.1.9",
 ]
 

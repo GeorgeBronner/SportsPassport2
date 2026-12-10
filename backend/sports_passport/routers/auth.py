@@ -11,6 +11,7 @@ from sports_passport.core.security import (
     verify_password,
 )
 from sports_passport.db.database import get_db
+from sports_passport.models.password_reset_token import PasswordResetToken
 from sports_passport.models.user import User
 from sports_passport.schemas.user import ChangePasswordRequest, Token, UserCreate, UserResponse
 from sports_passport.services.email import send_password_changed_email
@@ -18,8 +19,8 @@ from sports_passport.services.email import send_password_changed_email
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 
 
-def _issue_token(user: User) -> dict[str, str]:
-    access_token = create_access_token(data={"sub": user.email, "ver": user.token_version})
+def _issue_token(email: str, version: int) -> dict[str, str]:
+    access_token = create_access_token(data={"sub": email, "ver": version})
     return {"access_token": access_token, "token_type": "bearer"}
 
 
@@ -80,7 +81,7 @@ def login(
         )
 
     # Create access token
-    return _issue_token(user)
+    return _issue_token(user.email, user.token_version)
 
 
 @router.get("/me", response_model=UserResponse)
@@ -107,10 +108,32 @@ def change_password(
         )
     validate_password(body.new_password)
 
-    current_user.password_hash = get_password_hash(body.new_password)
-    current_user.token_version = User.token_version + 1
+    version = current_user.token_version
+    password_hash = get_password_hash(body.new_password)
+
+    # Write only if nothing has revoked this session since it was authenticated:
+    # a reset that lands while we're hashing must not be overwritten.
+    updated = (
+        db.query(User)
+        .filter(User.id == current_user.id, User.token_version == version)
+        .update(
+            {User.password_hash: password_hash, User.token_version: version + 1},
+            synchronize_session=False,
+        )
+    )
+    if updated == 0:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+        )
+    # A reset link requested before this change must not be able to undo it.
+    db.query(PasswordResetToken).filter(
+        PasswordResetToken.user_id == current_user.id,
+        PasswordResetToken.used == False,  # noqa: E712
+    ).delete()
     db.commit()
     background_tasks.add_task(
         send_password_changed_email, current_user.email, current_user.full_name
     )
-    return _issue_token(current_user)
+    return _issue_token(current_user.email, version + 1)

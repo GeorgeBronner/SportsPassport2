@@ -6,11 +6,15 @@ import html
 import logging
 
 import mailtrap as mt
+import requests
 import sentry_sdk
 
 from sports_passport.core.config import settings
 
 logger = logging.getLogger(__name__)
+
+# The Mailtrap client lets network failures through as plain requests errors.
+SEND_ERRORS = (mt.AuthorizationError, mt.APIError, requests.RequestException)
 
 
 def _send(
@@ -107,7 +111,7 @@ def send_password_changed_email(to_email: str, to_name: str) -> None:
             ),
             category="Password Changed",
         )
-    except (mt.AuthorizationError, mt.APIError) as e:
+    except SEND_ERRORS as e:
         logger.error("Password changed email failed for %s: %s", to_email, e)
         sentry_sdk.capture_exception(e)
         return
