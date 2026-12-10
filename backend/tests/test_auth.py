@@ -1,6 +1,7 @@
 """
 Tests for authentication endpoints.
 """
+from unittest.mock import patch
 
 
 class TestUserRegistration:
@@ -220,3 +221,14 @@ class TestLoginRateLimit:
 
         assert statuses[0] == 201
         assert statuses[-1] == 429
+
+
+def test_login_checks_a_password_even_for_unknown_emails(client):
+    """Skipping bcrypt for unknown emails would reveal them by response time."""
+    with patch("sports_passport.routers.auth.verify_password", return_value=True) as verify:
+        response = client.post(
+            "/api/auth/login", data={"username": "nobody@example.com", "password": "x"}
+        )
+
+    assert response.status_code == 401
+    verify.assert_called_once()

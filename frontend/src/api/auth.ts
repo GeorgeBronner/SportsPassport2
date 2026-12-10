@@ -1,4 +1,4 @@
-import apiClient from './client';
+import apiClient, { holdLogoutUntil } from './client';
 import type { User, UserCreate, Token } from '../types/api';
 
 export const authApi = {
@@ -31,11 +31,16 @@ export const authApi = {
   // Change password for the current user. This revokes every existing token,
   // including this one, so store the replacement the server sends back.
   changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
-    const response = await apiClient.put<Token>('/auth/password', {
-      current_password: currentPassword,
-      new_password: newPassword,
-    });
-    localStorage.setItem('access_token', response.data.access_token);
+    const change = apiClient
+      .put<Token>('/auth/password', {
+        current_password: currentPassword,
+        new_password: newPassword,
+      })
+      .then((response) => {
+        localStorage.setItem('access_token', response.data.access_token);
+      });
+    holdLogoutUntil(change);
+    await change;
   },
 
   // Request a password reset email

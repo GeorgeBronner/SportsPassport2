@@ -1,8 +1,10 @@
 """Account emails, sent through Mailtrap.
 
 Callers run these as background tasks, after the response has gone out.
+
+None of them include the user's name: anyone can register any address under any
+name, so it would let a stranger put their own text or links in our mail.
 """
-import html
 import logging
 
 import mailtrap as mt
@@ -17,14 +19,12 @@ logger = logging.getLogger(__name__)
 SEND_ERRORS = (mt.AuthorizationError, mt.APIError, requests.RequestException)
 
 
-def _send(
-    to_email: str, to_name: str, subject: str, text: str, body_html: str, category: str
-) -> None:
+def _send(to_email: str, subject: str, text: str, body_html: str, category: str) -> None:
     client = mt.MailtrapClient(token=settings.mailtrap_api_key)
     client.send(
         mt.Mail(
             sender=mt.Address(email=settings.from_email, name=settings.from_name),
-            to=[mt.Address(email=to_email, name=to_name)],
+            to=[mt.Address(email=to_email)],
             subject=subject,
             text=text,
             html=body_html,
@@ -33,7 +33,7 @@ def _send(
     )
 
 
-def send_reset_email(to_email: str, to_name: str, reset_url: str) -> None:
+def send_reset_email(to_email: str, reset_url: str) -> None:
     if not settings.mailtrap_api_key:
         # The URL carries the raw token, which authorizes a reset until it expires,
         # so it reaches the log only under DEBUG — where the developer has no other
@@ -53,10 +53,9 @@ def send_reset_email(to_email: str, to_name: str, reset_url: str) -> None:
 
     _send(
         to_email,
-        to_name,
         subject="Reset your Sports Passport password",
         text=(
-            f"Hi {to_name},\n\n"
+            "Hi,\n\n"
             "We received a request to reset your Sports Passport password.\n\n"
             f"Click the link below to set a new password "
             f"(valid for {settings.password_reset_token_expiry_minutes} minutes):\n\n"
@@ -64,10 +63,8 @@ def send_reset_email(to_email: str, to_name: str, reset_url: str) -> None:
             "If you didn't request this, you can safely ignore this email.\n\n"
             "— The Sports Passport Team"
         ),
-        # The name is whatever was typed at registration, by anyone, for any
-        # address, so it must not be able to add markup to our mail.
         body_html=(
-            f"<p>Hi {html.escape(to_name)},</p>"
+            "<p>Hi,</p>"
             "<p>We received a request to reset your Sports Passport password.</p>"
             f"<p><a href=\"{reset_url}\">Reset my password</a></p>"
             f"<p>This link is valid for {settings.password_reset_token_expiry_minutes} minutes. "
@@ -79,7 +76,7 @@ def send_reset_email(to_email: str, to_name: str, reset_url: str) -> None:
     logger.info("Password reset email sent to %s", to_email)
 
 
-def send_password_changed_email(to_email: str, to_name: str) -> None:
+def send_password_changed_email(to_email: str) -> None:
     """Tell the account owner their password changed.
 
     The password is already saved by now, so a send failure is only reported.
@@ -94,17 +91,16 @@ def send_password_changed_email(to_email: str, to_name: str) -> None:
     try:
         _send(
             to_email,
-            to_name,
             subject="Your Sports Passport password was changed",
             text=(
-                f"Hi {to_name},\n\n"
+                "Hi,\n\n"
                 "The password for your Sports Passport account was just changed.\n\n"
                 "If this wasn't you, reset your password now:\n\n"
                 f"{forgot_url}\n\n"
                 "— The Sports Passport Team"
             ),
             body_html=(
-                f"<p>Hi {html.escape(to_name)},</p>"
+                "<p>Hi,</p>"
                 "<p>The password for your Sports Passport account was just changed.</p>"
                 f"<p>If this wasn't you, <a href=\"{forgot_url}\">reset your password now</a>.</p>"
                 "<p>— The Sports Passport Team</p>"

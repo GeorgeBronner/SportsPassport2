@@ -105,7 +105,7 @@ class TestChangePassword:
                 json={"current_password": "testpassword123", "new_password": "newpassword456"},
                 headers=auth_headers,
             )
-        send.assert_called_once_with(test_user.email, test_user.full_name)
+        send.assert_called_once_with(test_user.email)
 
     def test_token_without_version_claim_still_works(self, client, test_user):
         """Logins issued before the deploy must survive it."""
@@ -201,6 +201,25 @@ class TestForgotPasswordDelivery:
 
         assert open_during_send == [False]
 
+    def test_failed_send_tolerates_an_already_deleted_token(
+        self, client, test_user, db_session
+    ):
+        """A password change can remove the token while the send is still hanging."""
+
+        def delete_then_fail(**_):
+            db_session.query(PasswordResetToken).delete()
+            db_session.commit()
+            raise requests.Timeout("slow")
+
+        with patch(
+            "sports_passport.routers.password_reset.send_reset_email",
+            side_effect=delete_then_fail,
+        ):
+            response = client.post("/api/auth/forgot-password", json={"email": test_user.email})
+
+        assert response.status_code == 200
+        assert db_session.query(PasswordResetToken).count() == 0
+
     def test_network_failure_discards_the_token(self, client, test_user, db_session):
         with patch(
             "sports_passport.routers.password_reset.send_reset_email",
@@ -213,18 +232,18 @@ class TestForgotPasswordDelivery:
 
 
 class TestResetEmails:
-    def test_name_is_escaped_in_html(self, monkeypatch):
+    def test_emails_carry_nothing_the_registrant_typed(self, monkeypatch):
+        """Anyone can register any address, so the name must not reach the mail."""
         monkeypatch.setattr(settings, "mailtrap_api_key", "test-key")
-        name = '<a href="https://evil.example">Click</a>'
         with patch("sports_passport.services.email.mt.MailtrapClient") as mailtrap:
-            send_reset_email("a@example.com", name, "https://app.example/reset")
-            send_password_changed_email("a@example.com", name)
+            send_reset_email("a@example.com", "https://app.example/reset")
+            send_password_changed_email("a@example.com")
 
         sent = [call.args[0] for call in mailtrap.return_value.send.call_args_list]
         assert len(sent) == 2
         for mail in sent:
-            assert "<a href=\"https://evil.example" not in mail.html
-            assert "&lt;a href=" in mail.html
+            assert mail.to[0].name is None
+            assert mail.text.startswith("Hi,")
 
 
 class TestResetPassword:
@@ -277,7 +296,7 @@ class TestResetPassword:
             )
 
         assert client.get("/api/auth/me", headers=auth_headers).status_code == 401
-        send.assert_called_once_with(test_user.email, test_user.full_name)
+        send.assert_called_once_with(test_user.email)
 
     def test_reset_password_expired_token(self, client, test_user, db_session):
         raw_token = self._create_token(db_session, test_user, expired=True)

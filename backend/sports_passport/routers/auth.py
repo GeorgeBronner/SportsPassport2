@@ -18,6 +18,10 @@ from sports_passport.services.email import send_password_changed_email
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 
+# Checked when no account matches, so that login takes as long as it does for a
+# real one and response time doesn't reveal which emails are registered.
+_NO_USER_HASH = get_password_hash("no such user")
+
 
 def _issue_token(email: str, version: int) -> dict[str, str]:
     access_token = create_access_token(data={"sub": email, "ver": version})
@@ -73,7 +77,10 @@ def login(
     # Find user by email
     user = db.query(User).filter(User.email == form_data.username).first()
 
-    if not user or not verify_password(form_data.password, user.password_hash):
+    password_ok = verify_password(
+        form_data.password, user.password_hash if user else _NO_USER_HASH
+    )
+    if not user or not password_ok:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -132,8 +139,9 @@ def change_password(
         PasswordResetToken.user_id == current_user.id,
         PasswordResetToken.used == False,  # noqa: E712
     ).delete()
+    # Read before committing: reading afterwards reloads the row, and the session
+    # would then hold a connection for as long as the email takes to send.
+    email = current_user.email
     db.commit()
-    background_tasks.add_task(
-        send_password_changed_email, current_user.email, current_user.full_name
-    )
-    return _issue_token(current_user.email, version + 1)
+    background_tasks.add_task(send_password_changed_email, email)
+    return _issue_token(email, version + 1)

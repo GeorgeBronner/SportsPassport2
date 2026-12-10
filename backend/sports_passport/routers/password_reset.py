@@ -49,10 +49,9 @@ def _issue_reset_token(email: str) -> None:
         )
 
         # Read before committing, which would expire them and reopen a transaction.
-        user_id, to_email, to_name = user.id, user.email, user.full_name
+        user_id, to_email = user.id, user.email
 
-        token = PasswordResetToken(user_id=user.id, token_hash=token_hash, expires_at=expires_at)
-        db.add(token)
+        db.add(PasswordResetToken(user_id=user_id, token_hash=token_hash, expires_at=expires_at))
         # Commit before sending: an open transaction holds SQLite's write lock,
         # so a slow send would stall every other write in the app — and that
         # stall would reveal that the account exists.
@@ -60,7 +59,7 @@ def _issue_reset_token(email: str) -> None:
 
         reset_url = f"{settings.app_base_url}/reset-password?token={raw_token}"
         try:
-            send_reset_email(to_email=to_email, to_name=to_name, reset_url=reset_url)
+            send_reset_email(to_email=to_email, reset_url=reset_url)
             logger.info("Password reset requested for user_id=%s", user_id)
         except SEND_ERRORS as e:
             # The response has already gone out, so the user only learns the
@@ -68,8 +67,12 @@ def _issue_reset_token(email: str) -> None:
             # admin instead of dying in the container logs.
             logger.error("Password reset email failed for user_id=%s: %s", user_id, e)
             sentry_sdk.capture_exception(e)
-            # Nobody received this link, so don't leave it redeemable.
-            db.delete(token)
+            # Nobody received this link, so don't leave it redeemable. Delete by
+            # query: a newer request or a password change may have removed it
+            # while we were waiting on the mail server.
+            db.query(PasswordResetToken).filter(
+                PasswordResetToken.token_hash == token_hash
+            ).delete()
             db.commit()
 
 
@@ -160,8 +163,11 @@ def reset_password(
         PasswordResetToken.user_id == user.id,
         PasswordResetToken.used == False,  # noqa: E712
     ).delete(synchronize_session=False)
+    # Read before committing: reading afterwards reloads the row, and the session
+    # would then hold a connection for as long as the email takes to send.
+    user_id, to_email = user.id, user.email
     db.commit()
-    background_tasks.add_task(send_password_changed_email, user.email, user.full_name)
+    background_tasks.add_task(send_password_changed_email, to_email)
 
-    logger.info("Password reset completed for user_id=%s", user.id)
+    logger.info("Password reset completed for user_id=%s", user_id)
     return {"message": "Password updated successfully."}

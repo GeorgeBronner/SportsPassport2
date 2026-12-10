@@ -35,11 +35,22 @@ const isCredentialError = (url: string, detail: unknown) =>
   url.includes('/auth/login') ||
   (url.includes('/auth/password') && detail === 'Current password is incorrect');
 
+// While a password change is in flight, the server may already have revoked the
+// current token without the replacement having arrived. A 401 on any other
+// request waits for it before deciding whether the session is really over.
+let passwordChange: Promise<unknown> = Promise.resolve();
+export const holdLogoutUntil = (change: Promise<unknown>) => {
+  passwordChange = change.catch(() => {});
+};
+
 // Response interceptor for error handling
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     const url = error.config?.url || '';
+    if (error.response?.status === 401 && !url.includes('/auth/password')) {
+      await passwordChange;
+    }
     // A late 401 for a token that has since been replaced (a password change
     // issues a new one) must not throw away the replacement.
     const token = localStorage.getItem('access_token');
