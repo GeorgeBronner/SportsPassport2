@@ -73,6 +73,8 @@ app = FastAPI(
     description="API for tracking game attendance across CFB, MLB, NFL, NBA, and NHL",
     version="0.2.0",
     lifespan=lifespan,
+    # Swagger UI and ReDoc both load the schema, so no schema URL disables all three.
+    openapi_url="/openapi.json" if settings.api_docs_enabled else None,
 )
 Instrumentator().instrument(app).expose(
     app, endpoint="/metrics", dependencies=[Depends(require_metrics_access)]
