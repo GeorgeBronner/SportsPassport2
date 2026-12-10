@@ -3,6 +3,7 @@ Tests for app-level behaviour: health check, routing fallbacks, CORS config.
 """
 from unittest.mock import patch
 
+import pytest
 from sqlalchemy.exc import OperationalError
 
 from sports_passport.core.config import settings
@@ -66,6 +67,17 @@ class TestCorsConfig:
 
         s = Settings(secret_key="x", cors_origins="http://a.example, http://b.example")
         assert s.cors_origin_list == ["http://a.example", "http://b.example"]
+
+
+class TestApiDocs:
+    @pytest.mark.parametrize("path", ["/docs", "/redoc", "/openapi.json"])
+    def test_docs_are_not_served_by_default(self, client, path):
+        """The SPA catch-all may answer these paths, so check what comes back
+        rather than the status code."""
+        body = client.get(path).text
+        assert "swagger-ui" not in body
+        assert "redoc" not in body.lower()
+        assert '"openapi"' not in body
 
 
 class TestMetricsEndpoint:

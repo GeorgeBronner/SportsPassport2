@@ -14,6 +14,8 @@ os.environ["RATE_LIMIT_ENABLED"] = "false"
 os.environ["SENTRY_DSN"] = ""
 # Likewise a real Mailtrap key would send mail from the password tests.
 os.environ["MAILTRAP_API_KEY"] = ""
+# And a .env that turns the API docs on would fail the check that they are off.
+os.environ["API_DOCS_ENABLED"] = "false"
 
 from datetime import datetime
 

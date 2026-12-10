@@ -80,6 +80,10 @@ class Settings(BaseSettings):
     sync_hour: int = 6               # server-local hour (0-23) for the nightly run
     sync_lookback_days: int = 3      # window when the last run was recent / on first run
 
+    # Interactive API docs (/docs, /redoc, /openapi.json). Off unless asked for,
+    # so a deployment never publishes its route list by omission.
+    api_docs_enabled: bool = False
+
     # Static bearer token for the Prometheus /metrics scrape (blank = admin JWT only)
     metrics_token: str = ""
 
