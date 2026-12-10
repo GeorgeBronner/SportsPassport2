@@ -45,6 +45,12 @@ dev = [
     "ruff>=0.16.1",
 ]
 
+[tool.uv]
+# Supply-chain cooldown: ignore any release uploaded in the last 3 days, so a
+# compromised version has time to be caught and pulled before we install it.
+# Applies to `uv lock` / `uv add` and to the `uv pip install` in the Dockerfile.
+exclude-newer = "3 days"
+
 [tool.ruff]
 line-length = 100
 target-version = "py314"
