@@ -78,7 +78,7 @@ Instrumentator().instrument(app).expose(
     app, endpoint="/metrics", dependencies=[Depends(require_metrics_access)]
 )
 
-# Rate limiting (forgot/reset-password endpoints)
+# Rate limiting (register, login, forgot/reset-password)
 app.state.limiter = limiter
 # slowapi types its handler more narrowly than Starlette's ExceptionHandler
 # protocol (concrete RateLimitExceeded vs. Exception); correct at runtime.

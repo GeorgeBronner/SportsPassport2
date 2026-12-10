@@ -28,12 +28,14 @@ export const authApi = {
     return response.data;
   },
 
-  // Change password for the current user
+  // Change password for the current user. This revokes every existing token,
+  // including this one, so store the replacement the server sends back.
   changePassword: async (currentPassword: string, newPassword: string): Promise<void> => {
-    await apiClient.put('/auth/password', {
+    const response = await apiClient.put<Token>('/auth/password', {
       current_password: currentPassword,
       new_password: newPassword,
     });
+    localStorage.setItem('access_token', response.data.access_token);
   },
 
   // Request a password reset email

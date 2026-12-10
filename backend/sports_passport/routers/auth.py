@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
@@ -13,13 +13,24 @@ from sports_passport.core.security import (
 from sports_passport.db.database import get_db
 from sports_passport.models.user import User
 from sports_passport.schemas.user import ChangePasswordRequest, Token, UserCreate, UserResponse
+from sports_passport.services.email import send_password_changed_email
 
 router = APIRouter(prefix="/api/auth", tags=["authentication"])
 
 
+def _issue_token(user: User) -> dict[str, str]:
+    access_token = create_access_token(data={"sub": user.email, "ver": user.token_version})
+    return {"access_token": access_token, "token_type": "bearer"}
+
+
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-def register(user_data: UserCreate, db: Session = Depends(get_db)):
-    """Register a new user"""
+@limiter.limit("5/minute")
+def register(request: Request, user_data: UserCreate, db: Session = Depends(get_db)):
+    """Register a new user.
+
+    Rate-limited per client IP: "Email already registered" would otherwise let
+    anyone test a list of addresses for accounts.
+    """
     validate_password(user_data.password)
 
     # Check if user already exists
@@ -69,9 +80,7 @@ def login(
         )
 
     # Create access token
-    access_token = create_access_token(data={"sub": user.email})
-
-    return {"access_token": access_token, "token_type": "bearer"}
+    return _issue_token(user)
 
 
 @router.get("/me", response_model=UserResponse)
@@ -80,13 +89,17 @@ def get_current_user_info(current_user: User = Depends(get_current_user)):
     return current_user
 
 
-@router.put("/password", status_code=status.HTTP_204_NO_CONTENT)
+@router.put("/password", response_model=Token)
 def change_password(
     body: ChangePasswordRequest,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Change the current user's password"""
+    """Change the current user's password.
+
+    Signs out every other session. The caller gets a fresh token to stay in.
+    """
     if not verify_password(body.current_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -95,4 +108,9 @@ def change_password(
     validate_password(body.new_password)
 
     current_user.password_hash = get_password_hash(body.new_password)
+    current_user.token_version = User.token_version + 1
     db.commit()
+    background_tasks.add_task(
+        send_password_changed_email, current_user.email, current_user.full_name
+    )
+    return _issue_token(current_user)

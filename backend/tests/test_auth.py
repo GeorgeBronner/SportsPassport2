@@ -196,3 +196,27 @@ class TestLoginRateLimit:
 
         assert statuses[0] == 401
         assert 429 in statuses, "brute-force attempts should be throttled"
+
+    def test_register_is_rate_limited(self, client):
+        from sports_passport.core.limiter import limiter
+
+        limiter.enabled = True
+        limiter.reset()
+        try:
+            statuses = [
+                client.post(
+                    "/api/auth/register",
+                    json={
+                        "email": f"user{i}@example.com",
+                        "full_name": "New User",
+                        "password": "password123",
+                    },
+                ).status_code
+                for i in range(7)
+            ]
+        finally:
+            limiter.reset()
+            limiter.enabled = False
+
+        assert statuses[0] == 201
+        assert statuses[-1] == 429

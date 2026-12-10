@@ -4,8 +4,11 @@ Tests for change-password and forgot/reset-password endpoints.
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from sports_passport.core.config import settings
+from sports_passport.core.security import create_access_token
 from sports_passport.models.password_reset_token import PasswordResetToken
 from sports_passport.routers.password_reset import _hash_token
+from sports_passport.services.email import send_password_changed_email, send_reset_email
 
 
 class TestChangePassword:
@@ -17,7 +20,7 @@ class TestChangePassword:
             json={"current_password": "testpassword123", "new_password": "newpassword456"},
             headers=auth_headers,
         )
-        assert response.status_code == 204
+        assert response.status_code == 200
 
         # New password works, old one no longer does
         login = client.post(
@@ -31,6 +34,32 @@ class TestChangePassword:
             data={"username": test_user.email, "password": "testpassword123"},
         )
         assert old_login.status_code == 401
+
+    def test_change_password_revokes_old_tokens(self, client, auth_headers):
+        response = client.put(
+            "/api/auth/password",
+            json={"current_password": "testpassword123", "new_password": "newpassword456"},
+            headers=auth_headers,
+        )
+        new_headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+        assert client.get("/api/auth/me", headers=auth_headers).status_code == 401
+        assert client.get("/api/auth/me", headers=new_headers).status_code == 200
+
+    def test_change_password_sends_notice(self, client, test_user, auth_headers):
+        with patch("sports_passport.routers.auth.send_password_changed_email") as send:
+            client.put(
+                "/api/auth/password",
+                json={"current_password": "testpassword123", "new_password": "newpassword456"},
+                headers=auth_headers,
+            )
+        send.assert_called_once_with(test_user.email, test_user.full_name)
+
+    def test_token_without_version_claim_still_works(self, client, test_user):
+        """Logins issued before the deploy must survive it."""
+        token = create_access_token(data={"sub": test_user.email})
+        response = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 200
 
     def test_change_password_wrong_current_password(self, client, auth_headers):
         response = client.put(
@@ -88,6 +117,21 @@ class TestForgotPassword:
         assert len(tokens) == 1
 
 
+class TestResetEmails:
+    def test_name_is_escaped_in_html(self, monkeypatch):
+        monkeypatch.setattr(settings, "mailtrap_api_key", "test-key")
+        name = '<a href="https://evil.example">Click</a>'
+        with patch("sports_passport.services.email.mt.MailtrapClient") as mailtrap:
+            send_reset_email("a@example.com", name, "https://app.example/reset")
+            send_password_changed_email("a@example.com", name)
+
+        sent = [call.args[0] for call in mailtrap.return_value.send.call_args_list]
+        assert len(sent) == 2
+        for mail in sent:
+            assert "<a href=\"https://evil.example" not in mail.html
+            assert "&lt;a href=" in mail.html
+
+
 class TestResetPassword:
     """Tests for POST /api/auth/reset-password."""
 
@@ -123,6 +167,22 @@ class TestResetPassword:
 
         token = db_session.query(PasswordResetToken).filter(PasswordResetToken.user_id == test_user.id).first()
         assert token.used is True
+
+    def test_reset_password_revokes_tokens_and_sends_notice(
+        self, client, test_user, db_session, auth_headers
+    ):
+        raw_token = self._create_token(db_session, test_user)
+
+        with patch(
+            "sports_passport.routers.password_reset.send_password_changed_email"
+        ) as send:
+            client.post(
+                "/api/auth/reset-password",
+                json={"token": raw_token, "new_password": "brandnewpassword"},
+            )
+
+        assert client.get("/api/auth/me", headers=auth_headers).status_code == 401
+        send.assert_called_once_with(test_user.email, test_user.full_name)
 
     def test_reset_password_expired_token(self, client, test_user, db_session):
         raw_token = self._create_token(db_session, test_user, expired=True)

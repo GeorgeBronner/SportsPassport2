@@ -5,16 +5,17 @@ from datetime import UTC, datetime, timedelta
 
 import mailtrap as mt
 import sentry_sdk
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from sports_passport.core.config import settings
 from sports_passport.core.limiter import limiter
 from sports_passport.core.security import get_password_hash, validate_password
-from sports_passport.db.database import get_db
+from sports_passport.db.database import SessionLocal, get_db
 from sports_passport.models.password_reset_token import PasswordResetToken
 from sports_passport.models.user import User
 from sports_passport.schemas.user import ForgotPasswordRequest, ResetPasswordRequest
+from sports_passport.services.email import send_password_changed_email, send_reset_email
 
 logger = logging.getLogger(__name__)
 
@@ -25,62 +26,13 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _send_reset_email(to_email: str, to_name: str, reset_url: str) -> None:
-    if not settings.mailtrap_api_key:
-        # The URL carries the raw token, which authorizes a reset until it expires,
-        # so it reaches the log only under DEBUG — where the developer has no other
-        # way to get at it, the token being stored hashed. A key left unset in
-        # production must not leave live reset links sitting in the log stream.
-        if settings.debug:
-            logger.warning(
-                "MAILTRAP_API_KEY not set — skipping email send for %s. Link: %s",
-                to_email,
-                reset_url,
-            )
-        else:
-            logger.warning(
-                "MAILTRAP_API_KEY not set — skipping password reset email for %s", to_email
-            )
-        return
+def _issue_reset_token(email: str) -> None:
+    """Create a reset token for the account, if there is one, and email the link."""
+    with SessionLocal() as db:
+        user = db.query(User).filter(User.email == email).first()
+        if not user:
+            return
 
-    client = mt.MailtrapClient(token=settings.mailtrap_api_key)
-    mail = mt.Mail(
-        sender=mt.Address(email=settings.from_email, name=settings.from_name),
-        to=[mt.Address(email=to_email, name=to_name)],
-        subject="Reset your Sports Passport password",
-        text=(
-            f"Hi {to_name},\n\n"
-            "We received a request to reset your Sports Passport password.\n\n"
-            f"Click the link below to set a new password "
-            f"(valid for {settings.password_reset_token_expiry_minutes} minutes):\n\n"
-            f"{reset_url}\n\n"
-            "If you didn't request this, you can safely ignore this email.\n\n"
-            "— The Sports Passport Team"
-        ),
-        html=(
-            f"<p>Hi {to_name},</p>"
-            "<p>We received a request to reset your Sports Passport password.</p>"
-            f"<p><a href=\"{reset_url}\">Reset my password</a></p>"
-            f"<p>This link is valid for {settings.password_reset_token_expiry_minutes} minutes. "
-            "If you didn't request this, ignore this email.</p>"
-            "<p>— The Sports Passport Team</p>"
-        ),
-        category="Password Reset",
-    )
-    client.send(mail)
-    logger.info("Password reset email sent to %s", to_email)
-
-
-@router.post("/forgot-password", status_code=status.HTTP_200_OK)
-@limiter.limit("5/minute")
-def forgot_password(
-    request: Request,
-    body: ForgotPasswordRequest,
-    db: Session = Depends(get_db),
-):
-    # Always return success to avoid user enumeration
-    user = db.query(User).filter(User.email == body.email).first()
-    if user:
         # Invalidate any existing unused tokens for this user
         db.query(PasswordResetToken).filter(
             PasswordResetToken.user_id == user.id,
@@ -97,23 +49,40 @@ def forgot_password(
 
         reset_url = f"{settings.app_base_url}/reset-password?token={raw_token}"
         try:
-            _send_reset_email(to_email=user.email, to_name=user.full_name, reset_url=reset_url)
+            send_reset_email(to_email=user.email, to_name=user.full_name, reset_url=reset_url)
             db.commit()
             logger.info("Password reset requested for user_id=%s", user.id)
         except (mt.AuthorizationError, mt.APIError) as e:
-            # The response stays generic (non-enumerating), so the user only
-            # learns the mail never arrived. Report to Sentry so the failure
-            # reaches an admin instead of dying in the container logs.
+            # The response has already gone out, so the user only learns the
+            # mail never arrived. Report to Sentry so the failure reaches an
+            # admin instead of dying in the container logs.
             logger.error("Password reset email failed for user_id=%s: %s", user.id, e)
             sentry_sdk.capture_exception(e)
             db.rollback()
 
+
+@router.post("/forgot-password", status_code=status.HTTP_200_OK)
+@limiter.limit("5/minute")
+def forgot_password(
+    request: Request,
+    body: ForgotPasswordRequest,
+    background_tasks: BackgroundTasks,
+):
+    # Same response, and the same work before it, whether or not the account
+    # exists. Looking it up and sending mail here would let response time give
+    # that away.
+    background_tasks.add_task(_issue_reset_token, body.email)
     return {"message": "If that email is registered, a reset link has been sent."}
 
 
 @router.post("/reset-password", status_code=status.HTTP_200_OK)
 @limiter.limit("10/minute")
-def reset_password(request: Request, body: ResetPasswordRequest, db: Session = Depends(get_db)):
+def reset_password(
+    request: Request,
+    body: ResetPasswordRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
     token_hash = _hash_token(body.token)
     now = datetime.now(UTC)
 
@@ -174,7 +143,9 @@ def reset_password(request: Request, body: ResetPasswordRequest, db: Session = D
         )
 
     user.password_hash = get_password_hash(body.new_password)
+    user.token_version = User.token_version + 1  # sign out every session
     db.commit()
+    background_tasks.add_task(send_password_changed_email, user.email, user.full_name)
 
     logger.info("Password reset completed for user_id=%s", user.id)
     return {"message": "Password updated successfully."}
