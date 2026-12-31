@@ -41,6 +41,30 @@ Optional, both default sensibly: `SCHEDULER_ENABLED` (default `true`), `SYNC_HOU
 
 ## Deploy
 
+Deploys run through GitHub Actions. Each one pulls on the host,
+rebuilds the image with `--no-cache` and runs `docker compose up -d`.
+
+| | Workflow | Trigger | Runner |
+|---|---|---|---|
+| Staging | `.github/workflows/deploy-staging.yml` | automatic on every push to `main` | self-hosted |
+| Production | `.github/workflows/deploy-prod.yml` | manual (`workflow_dispatch`) | GitHub-hosted, SSHes to the host |
+
+**Merging to `main` deploys staging.** Don't also deploy it by hand: two
+`compose up` runs at once collide, failing the action and leaving the container
+under a temporary `<id>_sp2-stage-backend` name (fix with `up -d --force-recreate`).
+
+```bash
+gh run watch                        # follow the staging deploy after a merge
+gh workflow run deploy-prod.yml     # deploy production, once staging checks out
+```
+
+The actions only tail the container log, so a green run doesn't prove the app is
+healthy — verify as below.
+
+### By hand
+
+Only when Actions is unavailable.
+
 Staging:
 ```bash
 ssh docker31 "cd docker-config/sportspassport2 && git pull origin main && \
