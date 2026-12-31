@@ -7,10 +7,9 @@
 // NBA/NHL/MLB night games) need: a game that kicks off after midnight UTC
 // otherwise reads as the day *after* it actually happened.
 //
-// has_time=false rows (old bulk-imported data, e.g. Retrosheet MLB) only
-// ever carry a naive midnight-UTC date with no real kickoff time attached,
-// so they must stay pinned to UTC — reading them in the viewer's local
-// timezone would roll them back a day instead.
+// has_time=false rows (old seasons, e.g. Retrosheet MLB) carry a game day with
+// no real kickoff time, parked at noon UTC. Pin them to UTC so the date shown
+// is the stored one in every timezone.
 export const displayTimeZone = (hasTime: boolean): string | undefined => (hasTime ? undefined : 'UTC');
 
 // Format a game datetime as a readable date string, in the correct timezone

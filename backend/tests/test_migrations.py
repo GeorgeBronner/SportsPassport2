@@ -22,7 +22,7 @@ import tempfile
 import pytest
 
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-HEAD = "5d8e3b1a9c47"
+HEAD = "a41c9e7d2b60"
 
 # Revisions real databases have been found stamped at. None = empty database.
 # Each non-None case also gets the *current* full schema from create_all, which
@@ -346,6 +346,42 @@ class TestVenueLocationRepair:
         assert rows["SEO01"] == ("Gocheok Sky Dome", "Seoul", None, 37.4982, 126.8671, "South Korea")
         assert rows["5403"] == ("Orlando City Stadium", "Orlando", "FL", 28.5411, -81.3893, "US")
         assert rows["3798"] == ("Lambeau Field", "Green Bay", "WI", 44.5, -88.06, "US")
+
+
+class TestOldCfbDateRepair:
+    def test_upgrade_parks_only_untimed_cfb_games(self, tmp_db):
+        """`a41c9e7d2b60` (open_issues.md #17)."""
+        _create_all(tmp_db)
+        assert _alembic(["stamp", "5d8e3b1a9c47"], tmp_db).returncode == 0
+
+        # id: (source, season, start_date, expected start_date, expected has_time)
+        cases = {
+            "old": ("cfbd", 1999, "2000-01-01 00:00:00", "2000-01-01 12:00:00", 0),
+            "old-timed": ("cfbd", 2000, "2000-09-02 19:30:00", "2000-09-02 19:30:00", 1),
+            "untimed-2001": ("cfbd", 2001, "2001-10-20 04:00:00", "2001-10-20 12:00:00", 0),
+            "evening-2001": ("cfbd", 2001, "2001-09-02 00:00:00", "2001-09-02 00:00:00", 1),
+            "other-source": ("nhl", 1999, "2000-01-01 00:00:00", "2000-01-01 00:00:00", 1),
+        }
+        con = sqlite3.connect(tmp_db)
+        con.executemany(
+            "INSERT INTO games (league_id, home_team_id, away_team_id, has_time, neutral_site,"
+            " source, source_game_id, season, start_date) VALUES (1, 1, 2, 1, 0, ?, ?, ?, ?)",
+            [(src, key, season, f"{start}.000000")
+             for key, (src, season, start, _, _) in cases.items()],
+        )
+        con.commit()
+        con.close()
+
+        result = _alembic(["upgrade", "head"], tmp_db)
+        assert result.returncode == 0, f"upgrade failed:\n{result.stderr}"
+
+        con = sqlite3.connect(f"file:{tmp_db}?mode=ro", uri=True)
+        rows = {
+            r[0]: r[1:]
+            for r in con.execute("SELECT source_game_id, start_date, has_time FROM games")
+        }
+        con.close()
+        assert rows == {key: (f"{c[3]}.000000", c[4]) for key, c in cases.items()}
 
 
 class TestSchemaParity:
