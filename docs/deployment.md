@@ -1,7 +1,8 @@
 # Deployment
 
 SportsPassport2 runs as a single container (FastAPI serving the built frontend from
-`backend/static/`) behind nginx-proxy-manager, on two hosts.
+`backend/static/`) behind a reverse proxy, on two hosts: Traefik for staging,
+nginx-proxy-manager for production.
 
 | | Staging | Production |
 |---|---|---|
@@ -9,6 +10,7 @@ SportsPassport2 runs as a single container (FastAPI serving the built frontend f
 | Project path | `/home/george/docker-config/sportspassport2` | `/home/ubuntu/docker-config/sportspassport2` |
 | Compose file | `docker-compose-stage.yml` | `docker-compose.yml` |
 | Container | `sp2-stage-backend` | `sportspassport2-backend` |
+| URL | https://sp2-stage.lab.bronnerapp.com | — |
 | Port | `8003:8000` | none published — reached over the `nginx-proxy` network |
 | Database | `data/sports_passport.db` | `data/sports_passport.db` |
 
@@ -133,7 +135,12 @@ each.
 
 ## Network
 
-Both containers join the external `nginx-proxy` network:
+**Staging** is reached through Traefik on `docker31`, which forwards
+`sp2-stage.lab.bronnerapp.com` to the published port (`http://192.168.1.31:8003`). The
+router and service (both `sp2-stage`) live on that host in
+`/home/george/docker/traefik/data/dynamic/config.yml`, not in this repo.
+
+**Production** joins the external `nginx-proxy` network:
 
 ```yaml
 services:
@@ -178,9 +185,10 @@ before ever logging a startup line. Other causes: missing/invalid `.env`, port c
 **An import fails on a missing file** — the bulk file is gitignored and has to be copied
 to that host's `data/raw/` directory.
 
-**Not reachable through nginx-proxy-manager** — confirm the container is on the
-`nginx-proxy` network, then test internally:
-`docker exec <container> curl -sf http://localhost:8000/health`.
+**Not reachable through the proxy** — test internally first:
+`docker exec <container> curl -sf http://localhost:8000/health`. Then on production confirm
+the container is on the `nginx-proxy` network; on staging check that port 8003 answers and
+the Traefik route above exists.
 
 **After a deploy** — frontend and Python dependency changes need `--build`; config-only
 changes need just a restart; schema changes apply themselves via Alembic.
