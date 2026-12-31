@@ -170,6 +170,39 @@ class TestCfbImportSeason:
 
 
 class TestCfbTimesAndVenues:
+    @pytest.mark.parametrize(
+        ("season", "expected"),
+        [
+            (1999, (False, datetime(2000, 1, 1, 12))),
+            (2000, (False, datetime(2000, 1, 1, 12))),
+            (2001, (True, datetime(2000, 1, 1, 0))),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_midnight_utc_is_a_bare_game_day_in_the_old_seasons(
+        self, adapter, db_session, cfb_league, season, expected,
+    ):
+        """open_issues.md #17: the 2000 Orange Bowl (Jan 1) read as Dec 31, 1999."""
+        games = [_game(startDate="2000-01-01T00:00:00.000Z", startTimeTBD=False)]
+        with patch.object(adapter, "_get", side_effect=_fake_get(games=games)):
+            await adapter.import_teams()
+            await adapter.import_season(season)
+
+        game = db_session.query(Game).one()
+        assert (game.has_time, game.start_date) == expected
+
+    @pytest.mark.asyncio
+    async def test_untimed_saturday_in_2001_is_stored_date_only(
+        self, adapter, db_session, cfb_league,
+    ):
+        games = [_game(startDate="2001-10-20T04:00:00.000Z", startTimeTBD=False)]
+        with patch.object(adapter, "_get", side_effect=_fake_get(games=games)):
+            await adapter.import_teams()
+            await adapter.import_season(2001)
+
+        game = db_session.query(Game).one()
+        assert (game.has_time, game.start_date) == (False, datetime(2001, 10, 20, 12))
+
     @pytest.mark.asyncio
     async def test_tbd_kickoff_is_stored_date_only_on_its_eastern_game_day(
         self, adapter, db_session, cfb_league,

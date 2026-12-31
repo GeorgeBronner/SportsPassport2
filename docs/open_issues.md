@@ -999,3 +999,27 @@ on any failed fetch or any attendance on the delete set; there was none. `import
 re-tagged CFB teams to CFBD's own values: 138 `fbs`, 128 `fcs`, 170 `ii`, 246 `iii`,
 1,251 `other`. Afterwards: 28,687 CFB games, each season matching CFBD's FBS count; 269
 CFB teams with games; integrity and foreign-key checks clean; no orphaned attendance.
+
+---
+
+## 17. CFB games through 2000 displaying a day early — **RESOLVED 2026-12-31**
+
+The 2000 Orange Bowl (Alabama at Michigan, Jan 1) showed as Dec 31, 1999. CFBD has no
+kickoff times before the 2001 season and sends the game day as midnight UTC with
+`startTimeTBD: false`, so the importer stored a real instant that every US timezone
+renders on the previous day. Every CFB game of 1990–2000 was affected.
+
+Saturday 2001-10-20 (51 games) had the same problem, sent as midnight Eastern.
+
+**Fix.** The adapter stores those rows date-only (noon UTC, `has_time=False`), and
+migration `a41c9e7d2b60` converts the rows already stored. Seasons from 2001 are
+otherwise left alone: there, midnight UTC is a real evening kickoff.
+
+**Prod (2026-12-31).** With the container stopped and a backup taken
+(`data/sports_passport.pre-cfb-dates-final.db`), the migration's update was applied to a
+copy and uploaded: 7,271 games changed, none moved to another date. `alembic_version` was
+left at `5d8e3b1a9c47` because the deployed code predates the migration; it reruns as a
+no-op on the next deploy.
+
+**Still open.** A few other 2001+ games carry a midnight-Eastern (04:00/05:00 UTC) time
+with `startTimeTBD: false`. Some are real late kickoffs out west, so they are left alone.

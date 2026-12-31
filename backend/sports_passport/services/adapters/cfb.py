@@ -5,7 +5,7 @@ adapted to the multi-league schema. CFBD is both the historical and the
 ongoing source for CFB (1990+), authenticated with an optional API key.
 """
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, time
 from typing import Any
 
 from sports_passport.core.config import settings
@@ -15,6 +15,12 @@ from sports_passport.services.adapters.base import ImportResult, LeagueAdapter
 from sports_passport.services.importer import get_league, upsert_game, upsert_team, upsert_venue
 
 logger = logging.getLogger(__name__)
+
+# CFBD has no kickoff times through this season (open_issues.md #17). From 2001
+# midnight UTC is a real 8pm EDT / 7pm EST kickoff.
+LAST_DATE_ONLY_SEASON = 2000
+# One later Saturday came the same way, as midnight Eastern.
+UNTIMED_2001_KICKOFF = datetime(2001, 10, 20, 4)
 
 
 class CfbAdapter(LeagueAdapter):
@@ -164,7 +170,13 @@ class CfbAdapter(LeagueAdapter):
             # not a real time. Park it date-only on its Eastern game day, the
             # way cbb.py treats startTimeTbd.
             has_time = not game_data.get("startTimeTBD", False)
-            if not has_time:
+            if season <= LAST_DATE_ONLY_SEASON and start_date.time() == time.min:
+                # The old seasons carry a bare game day as midnight UTC, unflagged.
+                # Its date is already the game day, so no Eastern conversion.
+                has_time = False
+                start_date = local_time.date_only(start_date)
+            elif not has_time or start_date == UNTIMED_2001_KICKOFF:
+                has_time = False
                 start_date = local_time.date_only(local_time.utc_to_eastern(start_date))
 
             venue_id = None
