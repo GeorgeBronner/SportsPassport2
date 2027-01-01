@@ -5,6 +5,7 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from sports_passport.core.dependencies import get_current_user
+from sports_passport.core.pagination import Limit, Skip
 from sports_passport.core.queries import LIKE_ESCAPE, contains_pattern
 from sports_passport.db.database import get_db
 from sports_passport.models.attendance import UserGameAttendance
@@ -48,8 +49,8 @@ def list_teams(
     classification: str | None = None,
     franchise_id: int | None = None,
     active_only: bool = False,
-    skip: int = 0,
-    limit: int = 500,
+    skip: Skip = 0,
+    limit: Limit = 500,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):

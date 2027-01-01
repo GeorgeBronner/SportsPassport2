@@ -3,6 +3,9 @@ Tests for authentication endpoints.
 """
 from unittest.mock import patch
 
+from sports_passport.core.security import get_password_hash
+from sports_passport.models.user import User
+
 
 class TestUserRegistration:
     """Tests for user registration endpoint."""
@@ -232,3 +235,54 @@ def test_login_checks_a_password_even_for_unknown_emails(client):
 
     assert response.status_code == 401
     verify.assert_called_once()
+
+
+class TestEmailCase:
+    """Addresses are matched without regard to case."""
+
+    def _register(self, client, email):
+        return client.post(
+            "/api/auth/register",
+            json={"email": email, "password": "password123", "full_name": "Someone"},
+        )
+
+    def _login(self, client, email, password="password123"):
+        return client.post("/api/auth/login", data={"username": email, "password": password})
+
+    def test_register_stores_lowercase(self, client):
+        assert self._register(client, "Mixed.Case@Example.COM").json()["email"] == (
+            "mixed.case@example.com"
+        )
+
+    def test_register_rejects_case_variant(self, client, test_user):
+        response = self._register(client, "Test@Example.com")
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Email already registered"
+
+    def test_login_ignores_case(self, client, test_user):
+        response = self._login(client, "TEST@Example.COM", "testpassword123")
+        assert response.status_code == 200
+        headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+        assert client.get("/api/auth/me", headers=headers).json()["email"] == test_user.email
+
+    def test_mixed_case_account_from_before(self, client, db_session, test_user):
+        test_user.email = "Old.Account@example.com"
+        db_session.commit()
+
+        response = self._login(client, "old.account@example.com", "testpassword123")
+        assert response.status_code == 200
+        headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+        assert client.get("/api/auth/me", headers=headers).status_code == 200
+        assert self._register(client, "old.account@example.com").status_code == 400
+
+    def test_accounts_differing_only_by_case_stay_separate(self, client, db_session):
+        for email, password in (("Twin@example.com", "first-pass"), ("twin@example.com", "other-pass")):
+            db_session.add(
+                User(email=email, full_name="Twin", password_hash=get_password_hash(password))
+            )
+        db_session.commit()
+
+        assert self._login(client, "Twin@example.com", "first-pass").status_code == 200
+        assert self._login(client, "twin@example.com", "other-pass").status_code == 200
+        # Neither spelling exactly: refuse to guess which account was meant.
+        assert self._login(client, "TWIN@example.com", "first-pass").status_code == 401
