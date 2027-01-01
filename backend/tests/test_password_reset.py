@@ -152,6 +152,12 @@ class TestForgotPassword:
         assert len(tokens) == 1
         assert tokens[0].used is False
 
+    def test_forgot_password_ignores_case(self, client, test_user, db_session):
+        client.post("/api/auth/forgot-password", json={"email": test_user.email.upper()})
+        assert db_session.query(PasswordResetToken).filter(
+            PasswordResetToken.user_id == test_user.id
+        ).count() == 1
+
     def test_forgot_password_unknown_email_no_token(self, client, db_session):
         response = client.post("/api/auth/forgot-password", json={"email": "nobody@example.com"})
         assert response.status_code == 200

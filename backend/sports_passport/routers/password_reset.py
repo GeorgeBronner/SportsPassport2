@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from sports_passport.core.config import settings
 from sports_passport.core.limiter import limiter
 from sports_passport.core.security import get_password_hash, validate_password
+from sports_passport.core.users import find_user_by_email
 from sports_passport.db.database import SessionLocal, get_db
 from sports_passport.models.password_reset_token import PasswordResetToken
 from sports_passport.models.user import User
@@ -32,7 +33,7 @@ def _hash_token(token: str) -> str:
 def _issue_reset_token(email: str) -> None:
     """Create a reset token for the account, if there is one, and email the link."""
     with SessionLocal() as db:
-        user = db.query(User).filter(User.email == email).first()
+        user = find_user_by_email(db, email)
         if not user:
             return
 

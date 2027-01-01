@@ -10,6 +10,7 @@ from sports_passport.core.security import (
     validate_password,
     verify_password,
 )
+from sports_passport.core.users import email_is_registered, find_user_by_email
 from sports_passport.db.database import get_db
 from sports_passport.models.password_reset_token import PasswordResetToken
 from sports_passport.models.user import User
@@ -39,8 +40,7 @@ def register(request: Request, user_data: UserCreate, db: Session = Depends(get_
     validate_password(user_data.password)
 
     # Check if user already exists
-    existing_user = db.query(User).filter(User.email == user_data.email).first()
-    if existing_user:
+    if email_is_registered(db, user_data.email):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email already registered"
@@ -49,7 +49,7 @@ def register(request: Request, user_data: UserCreate, db: Session = Depends(get_
     # Create new user
     hashed_password = get_password_hash(user_data.password)
     new_user = User(
-        email=user_data.email,
+        email=user_data.email.lower(),
         password_hash=hashed_password,
         full_name=user_data.full_name,
         is_admin=False  # First user can be manually set to admin in DB
@@ -75,7 +75,7 @@ def login(
     unthrottled password guessing.
     """
     # Find user by email
-    user = db.query(User).filter(User.email == form_data.username).first()
+    user = find_user_by_email(db, form_data.username)
 
     password_ok = verify_password(
         form_data.password, user.password_hash if user else _NO_USER_HASH

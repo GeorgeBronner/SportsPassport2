@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from sports_passport.core.dependencies import get_current_user
+from sports_passport.core.pagination import AttendanceLimit, Skip
 from sports_passport.db.database import get_db
 from sports_passport.models.attendance import UserGameAttendance
 from sports_passport.models.game import Game
@@ -104,8 +105,8 @@ def mark_game_attended(
 
 @router.get("/", response_model=list[AttendanceResponse])
 def list_attended_games(
-    skip: int = 0,
-    limit: int = 10000,  # High default limit to return all games for personal/family use
+    skip: Skip = 0,
+    limit: AttendanceLimit = 10000,  # the maximum: return everything for personal/family use
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):

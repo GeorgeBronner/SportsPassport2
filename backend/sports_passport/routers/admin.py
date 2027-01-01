@@ -6,6 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from sports_passport.core.dependencies import get_current_admin_user
+from sports_passport.core.pagination import Limit, Skip
 from sports_passport.db.database import get_db
 from sports_passport.models.game import Game
 from sports_passport.models.league import League
@@ -203,8 +204,8 @@ def data_status(
 
 @router.get("/users", response_model=list[UserResponse])
 def list_all_users(
-    skip: int = 0,
-    limit: int = 100,
+    skip: Skip = 0,
+    limit: Limit = 100,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_admin_user)
 ):
