@@ -275,6 +275,14 @@ class TestEmailCase:
         assert client.get("/api/auth/me", headers=headers).status_code == 200
         assert self._register(client, "old.account@example.com").status_code == 400
 
+    def test_non_ascii_address_from_before(self, client, db_session, test_user):
+        test_user.email = "Élan@example.com"
+        db_session.commit()
+
+        for spelling in ("Élan@example.com", "élan@example.com"):
+            assert self._register(client, spelling).status_code == 400, spelling
+            assert self._login(client, spelling, "testpassword123").status_code == 200, spelling
+
     def test_accounts_differing_only_by_case_stay_separate(self, client, db_session):
         for email, password in (("Twin@example.com", "first-pass"), ("twin@example.com", "other-pass")):
             db_session.add(

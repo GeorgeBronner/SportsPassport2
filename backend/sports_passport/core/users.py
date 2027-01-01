@@ -1,8 +1,14 @@
 """User lookup shared by the auth routes."""
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from sports_passport.models.user import User
+
+
+def _ids_matching(db: Session, email: str) -> list[int]:
+    # Compared in Python: SQLite's lower() folds ASCII only, so it would miss
+    # "Élan@" against "élan@". The users table is family-sized.
+    wanted = email.lower()
+    return [uid for uid, stored in db.query(User.id, User.email) if stored.lower() == wanted]
 
 
 def find_user_by_email(db: Session, email: str) -> User | None:
@@ -15,11 +21,9 @@ def find_user_by_email(db: Session, email: str) -> User | None:
     exact = db.query(User).filter(User.email == email).first()
     if exact:
         return exact
-    matches = db.query(User).filter(func.lower(User.email) == email.lower()).limit(2).all()
-    return matches[0] if len(matches) == 1 else None
+    ids = _ids_matching(db, email)
+    return db.get(User, ids[0]) if len(ids) == 1 else None
 
 
 def email_is_registered(db: Session, email: str) -> bool:
-    return (
-        db.query(User.id).filter(func.lower(User.email) == email.lower()).first() is not None
-    )
+    return bool(_ids_matching(db, email))
